@@ -1,0 +1,73 @@
+#include <ModbusMaster.h>
+
+// Definición de pines UART2 y pin de control de dirección RS-485
+#define RXD2 16
+#define TXD2 17
+#define RS485_DE_RE 4   // No necesario si se usa módulo automático (XY-017)
+
+// Dirección Modbus del PLC (debe coincidir con la configurada en SL1 -> Modbus)
+#define PLC_SLAVE_ID 1  // Cambiar a 2 si el PLC se dejó con dirección 2
+
+ModbusMaster plc;
+
+// Callback ejecutado justo antes de transmitir una trama Modbus
+void preTransmission() {
+  digitalWrite(RS485_DE_RE, HIGH);
+  delayMicroseconds(100);
+}
+
+// Callback ejecutado inmediatamente después de transmitir
+void postTransmission() {
+  Serial2.flush();
+  delayMicroseconds(100);
+  digitalWrite(RS485_DE_RE, LOW);
+}
+
+// Función para activar (true) o desactivar (false) un bit %M del M221
+bool controlarRelePLC(uint16_t direccionM, bool estado) {
+  uint8_t resultado = plc.writeSingleCoil(direccionM, estado ? 1 : 0);
+
+  if (resultado == plc.ku8MBSuccess) {
+    Serial.printf("OK -> %%M%u cambiado a %s\n", direccionM, estado ? "ON" : "OFF");
+    return true;
+  } else {
+    Serial.printf("ERROR Modbus (0x%02X) al escribir %%M%u\n", resultado, direccionM);
+    return false;
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(RS485_DE_RE, OUTPUT);
+  digitalWrite(RS485_DE_RE, LOW);  // Inicia siempre en modo recepción
+
+  // 19200 baudios, 8 bits de datos, paridad Par (Even), 1 bit de parada
+  Serial2.begin(19200, SERIAL_8E1, RXD2, TXD2);
+
+  plc.begin(PLC_SLAVE_ID, Serial2);
+
+  // Comentar las dos líneas siguientes si el módulo RS-485 tiene dirección automática
+  plc.preTransmission(preTransmission);
+  plc.postTransmission(postTransmission);
+
+  Serial.println("ESP32 Maestro Modbus RTU iniciado.");
+}
+
+void loop() {
+  // Secuencia de encendido escalonado (%M0 -> %Q0.0, %M1 -> %Q0.1, %M2 -> %Q0.2)
+  controlarRelePLC(0, true);
+  delay(1000);
+  controlarRelePLC(1, true);
+  delay(1000);
+  controlarRelePLC(2, true);
+  delay(2000);
+
+  // Secuencia de apagado escalonado
+  controlarRelePLC(0, false);
+  delay(300);
+  controlarRelePLC(1, false);
+  delay(300);
+  controlarRelePLC(2, false);
+  delay(2000);
+}
